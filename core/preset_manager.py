@@ -11,6 +11,7 @@ from .paths import PRESETS_FILE, ensure_app_dirs
 DEFAULT_PRESET = {
     "preset_id": "",
     "preset_name": "",
+    "group_name": "默认分组",
     "windows_printer_name": "",
     "device_name": "",
     "paper_size": "A4",

@@ -53,6 +53,7 @@ class PresetDialog(QDialog):
         form = QFormLayout()
 
         self.name_edit = QLineEdit(str(self.preset.get("preset_name", "")))
+        self.group_edit = QLineEdit(str(self.preset.get("group_name", "默认分组")))
         self.printer_combo = QComboBox()
         self.printer_combo.setEditable(True)
         self.printer_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
@@ -98,6 +99,7 @@ class PresetDialog(QDialog):
         self.enabled_check.setChecked(bool(self.preset.get("enabled", True)))
 
         form.addRow("预设名称", self.name_edit)
+        form.addRow("分组名称", self.group_edit)
         form.addRow("绑定 Windows 打印机队列", self.printer_combo)
         form.addRow("设备名称", self.device_edit)
         form.addRow("纸张", self.paper_edit)
@@ -147,6 +149,7 @@ class PresetDialog(QDialog):
         data.update(
             {
                 "preset_name": self.name_edit.text().strip() or "未命名预设",
+                "group_name": self.group_edit.text().strip() or "默认分组",
                 "windows_printer_name": self.printer_combo.currentText().strip(),
                 "device_name": self.device_edit.text().strip(),
                 "paper_size": self.paper_edit.text().strip() or "A4",

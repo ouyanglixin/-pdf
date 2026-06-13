@@ -23,10 +23,10 @@ from core.logger_manager import LoggerManager
 from core.preset_manager import PresetManager
 from core.printer_manager import PrinterManager
 from core.print_worker import PrintWorker
-from core.task_manager import FAILED, TaskManager
+from core.task_manager import FAILED, SENT, WAITING, TaskManager
 from gui.log_window import LogWindow
-from gui.preset_card import PresetCard
 from gui.preset_dialog import PresetDialog
+from gui.preset_group import PresetGroup
 from gui.task_table import TaskTable
 
 
@@ -43,6 +43,7 @@ class MainWindow(QMainWindow):
         self.printers = self.printer_manager.refresh_printers()
         self.show_all_printers = False
         self.worker: PrintWorker | None = None
+        self.group_collapsed: dict[str, bool] = {}
 
         self._build_ui()
         self.refresh_cards()
@@ -55,18 +56,96 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self._build_task_panel())
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 3)
+        splitter.setSizes([460, 820])
         self.setCentralWidget(splitter)
         self.setStatusBar(QStatusBar())
         self.update_status()
         self.setStyleSheet(
             """
-            QMainWindow { background: #f6f7f9; }
-            QToolBar { spacing: 8px; padding: 6px; }
-            QPushButton { padding: 6px 10px; }
-            #PresetCard { background: white; border: 1px solid #d8dde6; border-radius: 8px; }
-            #PresetCard:hover { border-color: #4b83f0; }
-            #CardTitle { font-size: 17px; font-weight: 700; color: #1f2937; }
-            #DropTip { color: #4b83f0; border: 1px dashed #8ab0ff; border-radius: 6px; padding: 8px; }
+            QMainWindow { background: #f5f6f8; color: #172033; }
+            QToolBar { spacing: 8px; padding: 8px; background: #fbfcfe; border-bottom: 1px solid #e6e9ef; }
+            QPushButton {
+                padding: 7px 12px;
+                border: 1px solid #dce1ea;
+                border-radius: 7px;
+                background: #ffffff;
+                color: #172033;
+            }
+            QPushButton:hover { border-color: #9db4e8; background: #f7f9ff; }
+            QScrollArea {
+                border: 1px solid #e2e7f0;
+                border-radius: 10px;
+                background: #f8fafc;
+            }
+            #PresetGroup {
+                background: #ffffff;
+                border: 1px solid #e1e6ef;
+                border-radius: 10px;
+            }
+            #GroupToggle {
+                border: none;
+                padding: 2px 4px;
+                color: #111827;
+                font-size: 15px;
+                font-weight: 700;
+            }
+            #GroupSummary { color: #6b7280; font-size: 12px; }
+            #PresetCard {
+                background: #ffffff;
+                border: 1px solid #dfe5ee;
+                border-radius: 8px;
+            }
+            #PresetCard:hover { border-color: #4f7fe8; background: #fbfdff; }
+            #PresetCard[taskState="active"] {
+                background: #f7fbff;
+                border: 2px solid #4f7fe8;
+                border-left: 5px solid #2563eb;
+            }
+            #PresetCard[taskState="active"]:hover {
+                background: #f2f7ff;
+                border-color: #2f66db;
+                border-left: 5px solid #1d4ed8;
+            }
+            #PresetCard[taskState="sent"] {
+                background: #f3fbf6;
+                border: 2px solid #34a853;
+                border-left: 5px solid #16833a;
+            }
+            #PresetCard[taskState="sent"]:hover {
+                background: #edf8f1;
+                border-color: #208c45;
+                border-left: 5px solid #127332;
+            }
+            #CardTitle { font-size: 15px; font-weight: 800; color: #111827; }
+            #PresetCard[taskState="active"] #CardTitle { color: #123b87; }
+            #PresetCard[taskState="sent"] #CardTitle { color: #12652f; }
+            #CardPrinter { color: #4b5563; font-size: 12px; line-height: 130%; }
+            #MetaPill {
+                color: #243044;
+                background: #f3f6fb;
+                border: 1px solid #e6ebf3;
+                border-radius: 6px;
+                padding: 4px 6px;
+                font-size: 12px;
+            }
+            #MetaPill[taskBadge="true"] {
+                color: #ffffff;
+                background: #2563eb;
+                border-color: #2563eb;
+                font-weight: 700;
+            }
+            #MetaPill[taskBadge="true"][taskState="sent"] {
+                background: #16833a;
+                border-color: #16833a;
+            }
+            #DropTip {
+                color: #3268d8;
+                background: #f8fbff;
+                border: 1px dashed #9bb9ff;
+                border-radius: 7px;
+                padding: 6px;
+                font-size: 12px;
+            }
             """
         )
 
@@ -81,6 +160,7 @@ class MainWindow(QMainWindow):
             ("刷新打印机", self.refresh_printers),
             ("显示全部打印机", self.toggle_show_all_printers),
             ("开始打印", self.start_printing),
+            ("打印选中任务", self.start_selected_printing),
             ("重试失败", self.retry_failed),
             ("删除选中任务", self.delete_selected_tasks),
             ("清空任务", self.clear_tasks),
@@ -93,6 +173,7 @@ class MainWindow(QMainWindow):
 
     def _build_preset_panel(self) -> QWidget:
         panel = QWidget()
+        panel.setMinimumWidth(420)
         layout = QVBoxLayout(panel)
         header = QLabel("打印预设")
         header.setStyleSheet("font-size: 18px; font-weight: 700;")
@@ -104,7 +185,8 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         self.card_container = QWidget()
         self.card_layout = QVBoxLayout(self.card_container)
-        self.card_layout.setSpacing(10)
+        self.card_layout.setContentsMargins(12, 12, 12, 12)
+        self.card_layout.setSpacing(12)
         self.card_layout.addStretch(1)
         scroll.setWidget(self.card_container)
         layout.addWidget(scroll)
@@ -146,18 +228,30 @@ class MainWindow(QMainWindow):
             widget = item.widget()
             if widget:
                 widget.deleteLater()
-        counts = {}
+        task_stats = {}
         for task in self.task_manager.tasks:
-            counts[task.get("preset_id")] = counts.get(task.get("preset_id"), 0) + 1
+            preset_id = task.get("preset_id")
+            stats = task_stats.setdefault(preset_id, {"total": 0, "sent": 0})
+            stats["total"] += 1
+            if task.get("status") == SENT:
+                stats["sent"] += 1
         presets = self.preset_manager.get_enabled_presets()
+        grouped_presets: dict[str, list[tuple[dict, dict]]] = {}
         for preset in presets:
-            card = PresetCard(preset, counts.get(preset.get("preset_id"), 0))
-            card.pdf_dropped.connect(self.add_tasks_for_preset)
-            card.edit_requested.connect(self.edit_preset)
-            card.delete_requested.connect(self.delete_preset)
-            card.preferences_requested.connect(self.open_preferences)
-            card.test_print_requested.connect(self.test_print)
-            self.card_layout.insertWidget(self.card_layout.count() - 1, card)
+            group_name = self._preset_group_name(preset)
+            grouped_presets.setdefault(group_name, []).append(
+                (preset, task_stats.get(preset.get("preset_id"), {"total": 0, "sent": 0}))
+            )
+
+        for group_name, group_presets in grouped_presets.items():
+            group = PresetGroup(group_name, group_presets, self.group_collapsed.get(group_name, True))
+            group.pdf_dropped.connect(self.add_tasks_for_preset)
+            group.edit_requested.connect(self.edit_preset)
+            group.delete_requested.connect(self.delete_preset)
+            group.preferences_requested.connect(self.open_preferences)
+            group.test_print_requested.connect(self.test_print)
+            group.collapsed_changed.connect(self._set_group_collapsed)
+            self.card_layout.insertWidget(self.card_layout.count() - 1, group)
         if not presets:
             empty = QLabel("还没有预设。点击“新建预设”，绑定一个 Windows 打印机队列。")
             empty.setWordWrap(True)
@@ -165,6 +259,16 @@ class MainWindow(QMainWindow):
         self.printer_filter_label.setText(
             f"当前打印机列表：{'全部' if self.show_all_printers else '仅包含“【工具】”'}，共 {len(self.available_printers())} 个"
         )
+
+    def _preset_group_name(self, preset: dict) -> str:
+        group_name = str(preset.get("group_name") or "").strip()
+        if group_name:
+            return group_name
+        paper_size = str(preset.get("paper_size") or "").strip()
+        return f"{paper_size} 预设" if paper_size else "默认分组"
+
+    def _set_group_collapsed(self, group_name: str, collapsed: bool) -> None:
+        self.group_collapsed[group_name] = collapsed
 
     def refresh_task_table(self) -> None:
         self.task_table.load_tasks(self.task_manager.tasks)
@@ -272,12 +376,27 @@ class MainWindow(QMainWindow):
             self.refresh_task_table()
 
     def start_printing(self) -> None:
+        tasks = self.task_manager.get_printable_tasks()
+        self._start_printing_tasks(tasks, "没有可打印任务。")
+
+    def start_selected_printing(self) -> None:
+        selected = self.task_table.selected_task_ids()
+        if not selected:
+            QMessageBox.information(self, "未选择任务", "请先在任务列表的“选项”列勾选要打印的任务。")
+            return
+        tasks = [
+            task
+            for task in self.task_manager.tasks
+            if task["task_id"] in selected and task.get("status") in (WAITING, FAILED)
+        ]
+        self._start_printing_tasks(tasks, "选中的任务中没有可打印任务。")
+
+    def _start_printing_tasks(self, tasks: list[dict], empty_message: str) -> None:
         if self.worker and self.worker.isRunning():
             QMessageBox.information(self, "正在打印", "当前已有打印任务正在执行。")
             return
-        tasks = self.task_manager.get_printable_tasks()
         if not tasks:
-            QMessageBox.information(self, "没有任务", "没有可打印任务。")
+            QMessageBox.information(self, "没有任务", empty_message)
             return
         missing = [task for task in tasks if not self.printer_manager.check_printer_exists(task.get("printer_name", ""))]
         if missing:
