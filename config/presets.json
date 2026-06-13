@@ -1,0 +1,17 @@
+[
+  {
+    "preset_id": "afcf0059b238",
+    "preset_name": "A3单面打印",
+    "windows_printer_name": "导出为WPS PDF",
+    "device_name": "",
+    "paper_size": "A3",
+    "paper_orientation": "auto",
+    "color_mode": "黑白",
+    "duplex": "双面长边",
+    "tray": "自动",
+    "copies": 1,
+    "scale_mode": "noscale",
+    "enabled": true,
+    "sort_order": 1
+  }
+]
